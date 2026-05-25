@@ -133,3 +133,119 @@ def test_connection() -> dict:
     except Exception as e:
         _write_status(False, error=str(e))
         return {"success": False, "error": str(e)}
+
+
+# ── Standalone entry point ────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    """
+    Run as: python telegram_bot.py
+
+    Starts the Telegram command listener as a foreground process.
+    Equivalent to ApplicationBuilder + run_polling() — uses long-poll
+    getUpdates (timeout=30 s) for near-instant command response.
+
+    NOTE: Do not run this at the same time as watchdog.py — both would
+    call getUpdates and Telegram would report a 409 Conflict.
+    Use this for standalone testing only.
+    """
+    import signal
+    import sys
+    import threading
+
+    _DIVIDER = "─" * 52
+
+    print(f"[Telegram] {_DIVIDER}")
+    print("[Telegram] XAUUSD Institutional Signal Assistant")
+    print("[Telegram] Standalone Command Listener")
+    print(f"[Telegram] {_DIVIDER}")
+
+    # ── Validate credentials ──────────────────────────────────────────────────
+    if not TOKEN:
+        print("[Telegram] ❌ ERROR: TELEGRAM_BOT_TOKEN not configured.")
+        print("[Telegram]    Set it in Replit Secrets as TELEGRAM_BOT_TOKEN.")
+        sys.exit(1)
+
+    if not CHAT_ID:
+        print("[Telegram] ❌ ERROR: TELEGRAM_CHAT_ID not configured.")
+        print("[Telegram]    Set it in Replit Secrets as TELEGRAM_CHAT_ID.")
+        sys.exit(1)
+
+    masked_token = TOKEN[:8] + "..." + TOKEN[-4:]
+    print(f"[Telegram] Token:    {masked_token}")
+    print(f"[Telegram] Chat ID:  {CHAT_ID}")
+
+    # ── Verify network / bot token with getMe ─────────────────────────────────
+    print("[Telegram] Verifying bot token…")
+    try:
+        me_resp = requests.get(
+            f"https://api.telegram.org/bot{TOKEN}/getMe",
+            timeout=10,
+        )
+        me_data = me_resp.json()
+        if me_data.get("ok"):
+            bot_info = me_data.get("result", {})
+            bot_name = bot_info.get("username", "unknown")
+            print(f"[Telegram] ✅ Token valid — bot: @{bot_name}")
+        else:
+            desc = me_data.get("description", "unknown error")
+            print(f"[Telegram] ❌ Token rejected by Telegram: {desc}")
+            sys.exit(1)
+    except Exception as _verify_err:
+        print(f"[Telegram] ❌ Could not reach Telegram API: {_verify_err}")
+        print("[Telegram]    Check your internet connection and try again.")
+        sys.exit(1)
+
+    # ── Load command listener ─────────────────────────────────────────────────
+    try:
+        from telegram_commands import TelegramCommandListener
+    except ImportError as _imp_err:
+        print(f"[Telegram] ❌ Could not import TelegramCommandListener: {_imp_err}")
+        sys.exit(1)
+
+    _listener = TelegramCommandListener()
+    _stop_main = threading.Event()
+
+    def _handle_signal(sig, _frame):
+        print(f"\n[Telegram] Signal {sig} received — stopping listener…")
+        _stop_main.set()
+
+    signal.signal(signal.SIGINT,  _handle_signal)
+    signal.signal(signal.SIGTERM, _handle_signal)
+
+    # ── Start ─────────────────────────────────────────────────────────────────
+    print(f"[Telegram] {_DIVIDER}")
+    print("[Telegram] Telegram bot started")
+    _listener.start()
+    print("[Telegram] Polling active — long-poll timeout 30 s")
+    print("[Telegram] Commands: /start  /help  /status  /capital  /risk")
+    print("[Telegram] Press Ctrl+C to stop.")
+    print(f"[Telegram] {_DIVIDER}")
+
+    # ── Startup notification to Telegram ─────────────────────────────────────
+    try:
+        send_message(
+            f"🤖 Command Listener Online\n"
+            f"{'─'*30}\n"
+            f"✅ Polling active\n"
+            f"⏰ {_now_utc()}\n\n"
+            f"Escribe /help para ver los comandos disponibles."
+        )
+        print("[Telegram] Startup notification sent.")
+    except Exception as _notif_err:
+        print(f"[Telegram] Could not send startup notification: {_notif_err}")
+
+    # ── Keep process alive ────────────────────────────────────────────────────
+    try:
+        while not _stop_main.is_set():
+            # Restart listener thread if it died unexpectedly
+            if not _listener.is_alive():
+                print("[Telegram] ⚠️  Listener thread died — restarting…")
+                _listener.start()
+            time.sleep(2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        print("[Telegram] Stopping listener…")
+        _listener.stop(timeout=5.0)
+        print("[Telegram] Stopped cleanly.")
