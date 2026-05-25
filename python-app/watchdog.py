@@ -430,6 +430,20 @@ def main():
         print(f"[WATCHDOG] [5/8] telegram_bot unavailable (stub): {_e}")
 
     # ──────────────────────────────────────────────────────────────────────────
+    # PHASE 5.5: Telegram command handler (optional — enables interactive cmds)
+    # ──────────────────────────────────────────────────────────────────────────
+    _write_phase_raw("CONNECTING", "Step 5.5/8: Loading telegram_commands")
+    print("[WATCHDOG] [5.5/8] Loading telegram_commands...")
+    _poll_tg_commands = None
+    try:
+        from telegram_commands import poll_and_process as _poll_and_process
+        _poll_tg_commands = _poll_and_process
+        print("[WATCHDOG] [5.5/8] telegram_commands OK")
+    except Exception as _e:
+        print(f"[WATCHDOG] [5.5/8] telegram_commands unavailable (non-fatal): {_e}")
+        _poll_tg_commands = None
+
+    # ──────────────────────────────────────────────────────────────────────────
     # PHASE 6: Bot control + diagnostics (optional)
     # ──────────────────────────────────────────────────────────────────────────
     _write_phase_raw("CONNECTING", "Step 6/8: Loading bot_control + diagnostics")
@@ -606,6 +620,15 @@ def main():
                 monitor.update_heartbeat()
             except Exception as _e:
                 print(f"[WATCHDOG] Heartbeat error: {_e}")
+
+        # 3.5. Poll Telegram commands (non-blocking, short timeout)
+        if _poll_tg_commands is not None:
+            try:
+                _n = _poll_tg_commands()
+                if _n:
+                    print(f"[WATCHDOG] Processed {_n} Telegram command(s)")
+            except Exception as _tce:
+                print(f"[WATCHDOG] Telegram command poll error (non-fatal): {_tce}")
 
         # 4. Read control command
         try:

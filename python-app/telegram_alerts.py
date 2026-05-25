@@ -59,20 +59,38 @@ def _mode_tag(mode: str) -> str:
 # ── Lifecycle alerts ──────────────────────────────────────────────────────────
 
 def signal_detected(
-    signal:   str,
-    price:    float,
-    score:    float | None   = None,
-    strategy: str | None     = None,
-    session:  str | None     = None,
-    regime:   str | None     = None,
-    mode:     str            = "simulation",
+    signal:      str,
+    price:       float,
+    score:       float | None = None,
+    strategy:    str | None   = None,
+    session:     str | None   = None,
+    regime:      str | None   = None,
+    mode:        str          = "simulation",
+    sl_distance: float | None = None,
 ) -> None:
     """Signal detected — pre-validation."""
-    icon = "🟢" if signal == "BUY" else "🔴"
-    score_line   = f"🏅 Score:      {score:.0f}/100\n" if score is not None else ""
+    icon          = "🟢" if signal == "BUY" else "🔴"
+    score_line    = f"🏅 Score:      {score:.0f}/100\n" if score is not None else ""
     strategy_line = f"🧠 Strategy:  {strategy}\n" if strategy else ""
-    regime_line  = f"🌐 Regime:    {regime}\n" if regime else ""
-    session_line = f"🕐 Session:   {session}\n" if session else ""
+    regime_line   = f"🌐 Regime:    {regime}\n" if regime else ""
+    session_line  = f"🕐 Session:   {session}\n" if session else ""
+
+    # ── Personalized sizing block (from user_profile, non-blocking) ───────────
+    profile_line = ""
+    try:
+        from user_profile import get_personalized_sizing
+        sl_dist = sl_distance if sl_distance and sl_distance > 0 else None
+        sizing  = get_personalized_sizing(price=price, sl_distance=sl_dist)
+        lot_part = (
+            f" → {sizing['suggested_lot']:.2f} lots"
+            if "suggested_lot" in sizing else ""
+        )
+        profile_line = (
+            f"💼 Tu perfil:  {sizing['risk_icon']} {sizing['risk_label']} "
+            f"({sizing['risk_pct']}%  ${sizing['risk_amount']:,.2f} riesgo{lot_part})\n"
+        )
+    except Exception:
+        pass
 
     _send(
         f"{icon} SIGNAL DETECTED — {signal} XAUUSD\n\n"
@@ -82,6 +100,7 @@ def signal_detected(
         f"{score_line}"
         f"{regime_line}"
         f"{session_line}"
+        f"{profile_line}"
         f"⚙️ Status:    Running safety validation…\n"
         f"⏰ {_ts()}"
     )
