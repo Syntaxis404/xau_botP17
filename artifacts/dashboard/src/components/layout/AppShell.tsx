@@ -14,6 +14,7 @@ import {
   LayoutDashboard, TrendingUp, ShieldAlert, Brain,
   BarChart3, FlaskConical, TestTube2, Sliders, Cpu,
   ScrollText, Settings, ChevronLeft, ChevronRight, Menu, X,
+  Radio,
 } from "lucide-react";
 
 // ── Section type ──────────────────────────────────────────────────────────────
@@ -21,6 +22,7 @@ import {
 export type Section =
   | "dashboard"
   | "trading"
+  | "signals"
   | "risk"
   | "ai"
   | "analytics"
@@ -43,6 +45,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: "dashboard",      label: "Dashboard",       Icon: LayoutDashboard },
   { id: "trading",        label: "Trading",         Icon: TrendingUp      },
+  { id: "signals",        label: "Signals",         Icon: Radio           },
   { id: "risk",           label: "Risk Engine",     Icon: ShieldAlert     },
   { id: "ai",             label: "AI Engine",       Icon: Brain           },
   { id: "analytics",      label: "Analytics",       Icon: BarChart3       },

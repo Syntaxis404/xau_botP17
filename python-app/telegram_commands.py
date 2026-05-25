@@ -117,13 +117,16 @@ def _handle_start(_args: list[str]) -> None:
         "🤖 XAUUSD Institutional Signal Assistant\n"
         "─────────────────────────────────────────\n\n"
         "Hola 👋 Soy tu asistente de señales institucionales para XAU/USD.\n\n"
-        "Te envío alertas de trading en tiempo real y puedes personalizar "
+        "Te envío alertas de trading de alta calidad y puedes personalizar "
         "tu perfil de riesgo directamente desde aquí.\n\n"
         "📋 Comandos disponibles:\n"
-        "  /status          — Estado del bot y P&L actual\n"
-        "  /capital <monto> — Definir tu capital\n"
-        "  /risk <nivel>    — Perfil de riesgo\n"
-        "  /help            — Referencia completa\n\n"
+        "  /status              — Estado del bot y P&L actual\n"
+        "  /signals on|off      — Activar/pausar envío de señales\n"
+        "  /confidence <n>      — Umbral mínimo de confianza (0-100)\n"
+        "  /stats               — Estadísticas de señales enviadas\n"
+        "  /capital <monto>     — Definir tu capital\n"
+        "  /risk <nivel>        — Perfil de riesgo\n"
+        "  /help                — Referencia completa\n\n"
         f"⏰ {_now()}"
     )
 
@@ -134,11 +137,20 @@ def _handle_help(_args: list[str]) -> None:
         "─────────────────────────────────────────\n\n"
         "📊 /status\n"
         "   Estado en tiempo real: bot, P&L, régimen, perfil\n\n"
+        "📡 /signals on|off\n"
+        "   Activar o pausar el envío de señales.\n"
+        "   Sin argumento muestra el estado actual.\n\n"
+        "🎯 /confidence <valor>\n"
+        "   Umbral mínimo de confianza para enviar señales.\n"
+        "   Ejemplo: /confidence 75  (recomendado: 70-80)\n"
+        "   Valores más altos = menos señales, mayor precisión.\n\n"
+        "📈 /stats\n"
+        "   Estadísticas de señales: enviadas, TP/SL, winrate.\n\n"
         "💰 /capital <monto>\n"
         "   Define tu capital en USD.\n"
         "   Ejemplo: /capital 10000\n"
         "   Recalcula el lotaje sugerido automáticamente.\n\n"
-        "🎯 /risk <nivel>\n"
+        "⚖️ /risk <nivel>\n"
         "   Perfil de riesgo por operación:\n"
         "   🛡 conservative → 0.5% por trade\n"
         "   ⚖️ moderate     → 1.0% por trade  (por defecto)\n"
@@ -401,14 +413,188 @@ def _handle_unknown(cmd: str) -> None:
     )
 
 
+# ── Signals config helpers ─────────────────────────────────────────────────────
+
+_SIGNAL_CFG_FILE = os.path.join(TRADES_DIR, "signal_config.json")
+
+
+def _load_signal_cfg() -> dict[str, Any]:
+    try:
+        with open(_SIGNAL_CFG_FILE) as fh:
+            return json.load(fh)
+    except Exception:
+        return {"signals_enabled": True, "min_confidence": 70.0}
+
+
+def _save_signal_cfg(cfg: dict[str, Any]) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(_SIGNAL_CFG_FILE)), exist_ok=True)
+    tmp = _SIGNAL_CFG_FILE + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(cfg, fh, indent=2)
+    os.replace(tmp, _SIGNAL_CFG_FILE)
+
+
+# ── New command handlers ───────────────────────────────────────────────────────
+
+def _handle_signals(args: list[str]) -> None:
+    """Toggle signal sending on/off."""
+    cfg = _load_signal_cfg()
+    current = bool(cfg.get("signals_enabled", True))
+
+    if not args:
+        state_str = "✅ ACTIVAS" if current else "⏸ PAUSADAS"
+        _reply(
+            f"📡 SEÑALES — Estado actual: {state_str}\n\n"
+            "Uso:\n"
+            "  /signals on  — Activar envío de señales\n"
+            "  /signals off — Pausar envío de señales\n\n"
+            f"⏰ {_now()}"
+        )
+        return
+
+    action = args[0].lower()
+    if action in ("on", "activar", "activate", "enable"):
+        cfg["signals_enabled"] = True
+        _save_signal_cfg(cfg)
+        _reply(
+            "✅ SEÑALES ACTIVADAS\n\n"
+            "A partir de ahora recibirás señales de alta calidad "
+            "(HIGH / EXTREME) cuando el bot detecte un setup válido.\n\n"
+            f"⏰ {_now()}"
+        )
+    elif action in ("off", "pausar", "pause", "disable"):
+        cfg["signals_enabled"] = False
+        _save_signal_cfg(cfg)
+        _reply(
+            "⏸ SEÑALES PAUSADAS\n\n"
+            "Las señales seguirán siendo analizadas pero no se enviarán "
+            "hasta que uses /signals on.\n\n"
+            f"⏰ {_now()}"
+        )
+    else:
+        _reply(
+            f"❓ Opción no reconocida: '{args[0]}'\n\n"
+            "Uso: /signals on  |  /signals off"
+        )
+
+
+def _handle_confidence(args: list[str]) -> None:
+    """Set minimum confidence threshold for signal sending."""
+    cfg = _load_signal_cfg()
+    current_min = float(cfg.get("min_confidence", 70.0))
+
+    if not args:
+        _reply(
+            f"🎯 UMBRAL DE CONFIANZA\n\n"
+            f"Actual: {current_min:.0f}%\n\n"
+            "Uso: /confidence <valor>\n"
+            "Ejemplo: /confidence 75\n\n"
+            "Rango recomendado: 60-85%\n"
+            "  60-69 → Más señales, menor precisión\n"
+            "  70-79 → Balance óptimo  (por defecto)\n"
+            "  80-85 → Menos señales, mayor precisión\n\n"
+            f"⏰ {_now()}"
+        )
+        return
+
+    try:
+        val = float(args[0].replace("%", ""))
+    except ValueError:
+        _reply(f"⚠️ Valor inválido: '{args[0]}'. Ejemplo: /confidence 75")
+        return
+
+    if val < 0 or val > 100:
+        _reply("⚠️ El umbral debe estar entre 0 y 100.")
+        return
+
+    cfg["min_confidence"] = val
+    _save_signal_cfg(cfg)
+
+    tier = "EXTREME" if val >= 85 else "HIGH" if val >= 70 else "MEDIUM" if val >= 50 else "LOW"
+    _reply(
+        f"✅ UMBRAL ACTUALIZADO\n\n"
+        f"🎯 Nuevo mínimo: {val:.0f}%\n"
+        f"🏅 Tier mínimo equivalente: {tier}\n\n"
+        f"Solo se enviarán señales con confianza ≥ {val:.0f}%.\n\n"
+        f"⏰ {_now()}"
+    )
+
+
+def _handle_stats(args: list[str]) -> None:
+    """Show signal performance statistics."""
+    try:
+        from signal_store import get_stats, get_active_signals
+        stats   = get_stats()
+        active  = get_active_signals()
+        cfg     = _load_signal_cfg()
+
+        total_sent = stats.get("total_sent", 0)
+        total_tp   = stats.get("total_hit_tp", 0)
+        total_sl   = stats.get("total_hit_sl", 0)
+        total_act  = stats.get("total_active", 0)
+        total_exp  = stats.get("total_expired", 0)
+        winrate    = stats.get("winrate")
+        avg_conf   = stats.get("avg_confidence")
+        last_sig   = stats.get("last_signal_at", "—")
+        analyzed   = stats.get("total_analyzed", 0)
+
+        wr_str = f"{winrate:.1f}%" if winrate is not None else "—"
+        ac_str = f"{avg_conf:.0f}%" if avg_conf is not None else "—"
+        enabled_str = "✅ Activas" if cfg.get("signals_enabled", True) else "⏸ Pausadas"
+        min_conf = cfg.get("min_confidence", 70.0)
+
+        active_lines = ""
+        if active:
+            lines = []
+            for s in active[:3]:
+                d_icon = "🟢" if s["direction"] == "BUY" else "🔴"
+                lines.append(
+                    f"  {d_icon} #{s['id']} {s['direction']}  "
+                    f"@ {s['entry_price']}  "
+                    f"conf:{s['confidence']:.0f}%"
+                )
+            active_lines = "\n\n── Señales activas ─────────────────────\n" + "\n".join(lines)
+            if len(active) > 3:
+                active_lines += f"\n  ... y {len(active) - 3} más"
+
+        _reply(
+            f"📊 ESTADÍSTICAS DE SEÑALES — XAU/USD\n"
+            f"─────────────────────────────────────────\n\n"
+            f"📡 Estado señales:    {enabled_str}\n"
+            f"🎯 Umbral confianza:  {min_conf:.0f}%\n\n"
+            f"── Resumen ─────────────────────────────\n"
+            f"🔍 Analizadas:        {analyzed}\n"
+            f"📤 Enviadas:          {total_sent}\n"
+            f"🔵 Activas:           {total_act}\n"
+            f"✅ TP alcanzado:      {total_tp}\n"
+            f"❌ SL alcanzado:      {total_sl}\n"
+            f"⏰ Expiradas:         {total_exp}\n\n"
+            f"── Rendimiento ─────────────────────────\n"
+            f"🎯 Win Rate:          {wr_str}\n"
+            f"📊 Confianza media:   {ac_str}\n"
+            f"🕐 Última señal:      {last_sig or '—'}"
+            f"{active_lines}\n\n"
+            f"⏰ {_now()}"
+        )
+
+    except Exception as exc:
+        _reply(
+            f"⚠️ Error al leer estadísticas: {exc}\n\n"
+            "El bot puede estar iniciando o las señales aún no se han generado."
+        )
+
+
 # ── Dispatcher ────────────────────────────────────────────────────────────────
 
 _HANDLERS: dict[str, Any] = {
-    "start":   _handle_start,
-    "help":    _handle_help,
-    "status":  _handle_status,
-    "capital": _handle_capital,
-    "risk":    _handle_risk,
+    "start":      _handle_start,
+    "help":       _handle_help,
+    "status":     _handle_status,
+    "capital":    _handle_capital,
+    "risk":       _handle_risk,
+    "signals":    _handle_signals,
+    "confidence": _handle_confidence,
+    "stats":      _handle_stats,
 }
 
 

@@ -1312,7 +1312,8 @@ def main():
         if _val_result.warnings:
             print(f"⚠️  Order warnings: {'; '.join(_val_result.warnings)}")
 
-        # All checks passed — open the trade
+        # All checks passed — open trade or send signal (SIGNALS_ONLY mode)
+        from config import SIGNALS_ONLY as _SIGNALS_ONLY
         log_shadow_decision(
             signal=signal, price=price, sl=stop_loss, tp=take_profit,
             setup_score=_score_result.get("score"),
@@ -1323,10 +1324,11 @@ def main():
             volatility=regime_info.get("volatility"),
             session=session_label, atr=atr, rsi_5m=rsi_5m,
             spread_pts=_spread_pts, adaptive_mode=_adaptive_mode,
-            was_traded=True,
+            was_traded=not _SIGNALS_ONLY,
         )
         _debug_snap = build_snapshot(
-            cycle="paper_trading", signal=signal, action="TRADE_OPENED",
+            cycle="paper_trading", signal=signal,
+            action="SIGNAL_SENT" if _SIGNALS_ONLY else "TRADE_OPENED",
             indicators=_indicators_snap, session=_session_snap, news=_news_snap,
             risk={"allowed": True, "reason": None}, regime=regime_info,
             stop_loss=stop_loss, take_profit=take_profit, timestamp=timestamp,
@@ -1334,23 +1336,55 @@ def main():
         )
         log_snapshot(_debug_snap)
         record_decision(_exec_decision)
-        strategy_manager.record_trade_opened(strategy_state, selection["name"])
-        open_new_trade(
-            state, risk_state, lot_info,
-            signal, price, stop_loss, take_profit, session_label, timestamp,
-            regime_info=regime_info,
-            score_result=_score_result,
-            exec_decision=_exec_decision,
-            selection=selection,
-        )
-        cooldown_manager.record_trade_opened(cooldown_state, timestamp)
-        cooldown_manager.check_frequency_cooldown(cooldown_state)
 
-        log_cycle(
-            action="TRADE_OPENED",
-            decision=f"{signal} #{len(state['open_trades'])} opened @ {price}  SL={stop_loss}  TP={take_profit}",
-            **_log_kw,
-        )
+        if _SIGNALS_ONLY:
+            # ── SIGNALS_ONLY mode: send Telegram signal, skip trade execution ──
+            try:
+                from signal_notifier import send_signal_notification
+                send_signal_notification(
+                    signal=signal,
+                    price=price,
+                    stop_loss=stop_loss,
+                    take_profit=take_profit,
+                    lot_info=lot_info,
+                    score_result=_score_result,
+                    eq_result=_eq_result if _eq_result else {},
+                    ai_result=_ai_result,
+                    adaptive_state=_adaptive_state,
+                    selection=selection,
+                    session=session_label,
+                    regime_info=regime_info,
+                    atr=atr,
+                    rsi_5m=rsi_5m,
+                    risk_state=risk_state,
+                    balance=balance,
+                    timestamp=timestamp,
+                )
+            except Exception as _sn_err:
+                print(f"[paper_trading] signal_notifier error: {_sn_err}")
+            log_cycle(
+                action="SIGNAL_SENT",
+                decision=f"SIGNALS_ONLY: {signal} signal @ {price}  SL={stop_loss}  TP={take_profit}",
+                **_log_kw,
+            )
+        else:
+            # ── Normal trading mode: open the paper trade ─────────────────────
+            strategy_manager.record_trade_opened(strategy_state, selection["name"])
+            open_new_trade(
+                state, risk_state, lot_info,
+                signal, price, stop_loss, take_profit, session_label, timestamp,
+                regime_info=regime_info,
+                score_result=_score_result,
+                exec_decision=_exec_decision,
+                selection=selection,
+            )
+            cooldown_manager.record_trade_opened(cooldown_state, timestamp)
+            cooldown_manager.check_frequency_cooldown(cooldown_state)
+            log_cycle(
+                action="TRADE_OPENED",
+                decision=f"{signal} #{len(state['open_trades'])} opened @ {price}  SL={stop_loss}  TP={take_profit}",
+                **_log_kw,
+            )
 
     elif signal != "NO TRADE" and not already_open and not _exec_decision["approved"]:
         _rej = _exec_decision.get("reason", "Execution controller blocked")

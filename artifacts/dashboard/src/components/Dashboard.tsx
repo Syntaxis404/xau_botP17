@@ -37,6 +37,7 @@ import ConfidenceScoreCard  from "./ConfidenceScoreCard";
 import LiveSignalCenter     from "./LiveSignalCenter";
 import LiveMarketRiskPanel  from "./LiveMarketRiskPanel";
 import EntryQualityPanel    from "./EntryQualityPanel";
+import SignalsPanel         from "./SignalsPanel";
 import { useCollapsible }   from "@/hooks/useCollapsible";
 
 // ── Lazy-loaded heavy panels ───────────────────────────────────────────────────
@@ -668,6 +669,16 @@ export default function Dashboard({ activeSection }: DashboardProps) {
     </div>
   );
 
+  // ── Section: Signals ─────────────────────────────────────────────────────
+
+  const sectionSignals = (
+    <div className="space-y-4">
+      <ErrorBoundary label="SignalsPanel">
+        <SignalsPanel />
+      </ErrorBoundary>
+    </div>
+  );
+
   // ── Section: Recovery Logs ────────────────────────────────────────────────
 
   const sectionLogs = (
@@ -697,6 +708,7 @@ export default function Dashboard({ activeSection }: DashboardProps) {
   const sectionContent: Record<Section, React.ReactNode> = {
     "dashboard":       sectionDashboard,
     "trading":         sectionTrading,
+    "signals":         sectionSignals,
     "risk":            sectionRisk,
     "ai":              sectionAi,
     "analytics":       sectionAnalytics,

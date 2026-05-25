@@ -702,6 +702,19 @@ EQ_STATE_FILE   = os.path.join(TRADES_DIR, "entry_quality_state.json")
 EQ_WEIGHTS_FILE = os.path.join(TRADES_DIR, "entry_quality_weights.json")
 
 
+# ──────────────────────────────────────────────────────────────────────────────
+# 16. SIGNALS_ONLY MODE
+# ──────────────────────────────────────────────────────────────────────────────
+# When True the bot runs the full analysis pipeline but sends Telegram signals
+# instead of opening paper trades.  Set to False to re-enable live paper trading.
+
+SIGNALS_ONLY                = True    # True = analyze & signal, skip trade execution
+SIGNALS_MIN_QUALITY         = "HIGH"  # Minimum tier to send: LOW|MEDIUM|HIGH|EXTREME
+SIGNALS_HIGH_CONF_THRESHOLD = 88.0    # Confidence >= this triggers "suggested lot increase"
+SIGNALS_ENABLED             = True    # Master toggle (can be flipped via /signals on|off)
+SIGNALS_SEND_MEDIUM         = False   # Also send MEDIUM-quality signals (50-69% confidence)
+
+
 # Create required directories on import so other modules never have to.
 for _dir in (TRADES_DIR, LOGS_DIR, DATA_DIR):
     os.makedirs(_dir, exist_ok=True)
