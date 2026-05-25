@@ -430,18 +430,18 @@ def main():
         print(f"[WATCHDOG] [5/8] telegram_bot unavailable (stub): {_e}")
 
     # ──────────────────────────────────────────────────────────────────────────
-    # PHASE 5.5: Telegram command handler (optional — enables interactive cmds)
+    # PHASE 5.5: Telegram command listener (background thread, optional)
     # ──────────────────────────────────────────────────────────────────────────
     _write_phase_raw("CONNECTING", "Step 5.5/8: Loading telegram_commands")
     print("[WATCHDOG] [5.5/8] Loading telegram_commands...")
-    _poll_tg_commands = None
+    _tg_listener = None
     try:
-        from telegram_commands import poll_and_process as _poll_and_process
-        _poll_tg_commands = _poll_and_process
-        print("[WATCHDOG] [5.5/8] telegram_commands OK")
+        from telegram_commands import TelegramCommandListener
+        _tg_listener = TelegramCommandListener()
+        print("[WATCHDOG] [5.5/8] telegram_commands OK — listener ready")
     except Exception as _e:
         print(f"[WATCHDOG] [5.5/8] telegram_commands unavailable (non-fatal): {_e}")
-        _poll_tg_commands = None
+        _tg_listener = None
 
     # ──────────────────────────────────────────────────────────────────────────
     # PHASE 6: Bot control + diagnostics (optional)
@@ -582,6 +582,14 @@ def main():
             except Exception:
                 pass
 
+    # Start Telegram command listener (background daemon thread)
+    if _tg_listener is not None:
+        try:
+            _tg_listener.start()
+            print("[WATCHDOG] Telegram command listener active — responding in <3 s")
+        except Exception as _le:
+            print(f"[WATCHDOG] Telegram listener start failed (non-fatal): {_le}")
+
     print(f"[WATCHDOG] Loop started — cycle every {CYCLE_SECONDS}s, retry after {RETRY_DELAY}s")
 
     _last_cmd = "running"
@@ -620,15 +628,6 @@ def main():
                 monitor.update_heartbeat()
             except Exception as _e:
                 print(f"[WATCHDOG] Heartbeat error: {_e}")
-
-        # 3.5. Poll Telegram commands (non-blocking, short timeout)
-        if _poll_tg_commands is not None:
-            try:
-                _n = _poll_tg_commands()
-                if _n:
-                    print(f"[WATCHDOG] Processed {_n} Telegram command(s)")
-            except Exception as _tce:
-                print(f"[WATCHDOG] Telegram command poll error (non-fatal): {_tce}")
 
         # 4. Read control command
         try:
@@ -679,6 +678,13 @@ def main():
             _sleep_with_heartbeat(wait, get_command_fn, monitor)
 
     # ─── Clean shutdown ────────────────────────────────────────────────────────
+    # Stop Telegram command listener gracefully
+    if _tg_listener is not None:
+        try:
+            _tg_listener.stop(timeout=3.0)
+        except Exception:
+            pass
+
     record_shutdown(runtime)
     save_runtime_state(runtime)
     print(f"[WATCHDOG] Clean shutdown at {_now_str()}")
