@@ -55,8 +55,13 @@ from config import (
 # Maximum simultaneous open positions — set low for safety
 MAX_SIMULTANEOUS_TRADES = 1   # One open trade at a time (conservative)
 
-# Minimum SL distance in points (broker minimum)
-MIN_SL_DISTANCE = 2.0
+# Minimum SL sanity-check distance (in price units, e.g. USD for XAUUSD).
+# This is a basic geometry guard — catches degenerate SL values only.
+# Actual broker-specific enforcement (trade_stops_level, freeze_level, digit
+# normalisation, filling mode) is handled upstream by mt5_broker_compat.py
+# inside mt5_connector.open_trade() before the order is ever sent.
+# Institutional ATR-based SL will always be 10-30 USD away, well above this.
+MIN_SL_DISTANCE = 0.30
 
 # Maximum drawdown allowed (percentage of balance)
 MAX_DAILY_DRAWDOWN_PCT = 5.0  # Stop trading if daily loss > 5% of balance

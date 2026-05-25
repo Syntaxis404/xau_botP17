@@ -137,11 +137,15 @@ def validate_order(
                     f"Stop-loss looks very far from entry ({sl - price:.2f} pts)"
                 )
 
-        # Minimum SL distance — must be at least 2 pts from entry (broker minimum)
+        # Minimum SL distance sanity check (price units, not broker points).
+        # This only catches degenerate near-zero SL values.  The real broker
+        # enforcement (trade_stops_level, freeze_level, digit normalisation,
+        # filling mode) is done by mt5_broker_compat.py inside open_trade().
+        # ATR-based institutional SL is always 10-30 USD away from entry.
         sl_dist = abs(price - sl)
-        if sl_dist < 2.0:
+        if sl_dist < 0.30:
             reasons.append(
-                f"SL distance too small: {sl_dist:.2f} pts (minimum 2 pts)"
+                f"SL distance too small: {sl_dist:.2f} pts (minimum 0.30 pts)"
             )
 
         # Minimum TP distance — must be greater than SL distance (RR > 1.0)

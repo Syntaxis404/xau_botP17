@@ -6,7 +6,7 @@
   "telegram_alive": true,
   "engine_alive": true,
   "safe_mode": false,
-  "cycle_count": 12,
-  "uptime_seconds": 14892,
-  "last_heartbeat": "2026-05-24T22:06:06Z"
+  "cycle_count": 22,
+  "uptime_seconds": 25628,
+  "last_heartbeat": "2026-05-25T01:05:02Z"
 }

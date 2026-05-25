@@ -1085,10 +1085,17 @@ def main():
         return
 
     # ── Trade opened successfully ──────────────────────────────────────────────
-    ticket    = open_result["ticket"]
-    fill_px   = open_result["price"]
-    latency   = open_result.get("latency_ms", 0.0)
-    exec_mode = open_result.get("mode", mt5_connector.get_mode())
+    ticket         = open_result["ticket"]
+    fill_px        = open_result["price"]
+    latency        = open_result.get("latency_ms", 0.0)
+    exec_mode      = open_result.get("mode", mt5_connector.get_mode())
+    broker_changes = open_result.get("broker_changes", [])
+
+    # Log any broker compatibility adjustments that were applied
+    if broker_changes:
+        print(f"[MT5] Broker compat adjustments applied ({len(broker_changes)}):")
+        for chg in broker_changes:
+            print(f"  ↳ {chg}")
 
     # Release lock (success)
     if guard:
@@ -1157,6 +1164,11 @@ def main():
     # Detailed execution log
     if _exec_log_ok:
         try:
+            # Combine post-execution summary with any broker compat notes
+            exec_notes = post_check.get("summary") or ""
+            if broker_changes:
+                compat_note = "BrokerCompat: " + "; ".join(broker_changes[:5])
+                exec_notes  = f"{exec_notes} | {compat_note}".strip(" |")
             _exec_log.log_execution(
                 trade_id=f"MT5-{mt5_state['total_executed']}",
                 action="OPEN",
@@ -1176,7 +1188,7 @@ def main():
                 mode=exec_mode,
                 execution_time_ms=total_exec_ms,
                 validation_checks=getattr(validation_report, "gates", {}),
-                notes=post_check.get("summary"),
+                notes=exec_notes or None,
             )
         except Exception as _e:
             print(f"[MT5] execution_log.log_execution failed: {_e}")

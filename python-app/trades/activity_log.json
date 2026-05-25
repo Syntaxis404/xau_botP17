@@ -1,6 +1,22 @@
 {
   "events": [
     {
+      "id": "1779670258687-zkl0",
+      "ts": "2026-05-25T00:50:58.687Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
+      "id": "1779665035330-zuit",
+      "ts": "2026-05-24T23:23:55.330Z",
+      "type": "bot_start",
+      "label": "Bot started",
+      "detail": "Started via dashboard",
+      "severity": "success"
+    },
+    {
       "id": "1779660363551-s1ka",
       "ts": "2026-05-24T22:06:03.551Z",
       "type": "bot_start",

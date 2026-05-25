@@ -37,6 +37,20 @@ from config import (
     PAPER_STARTING_BALANCE,
 )
 
+# Broker compatibility layer (live tick, digit normalisation, stop-distance
+# enforcement, filling-mode detection).  Loaded lazily so simulation mode
+# never pays the import cost.
+try:
+    from mt5_broker_compat import (
+        prepare_order       as _prepare_order,
+        is_invalid_stops_error,
+        widen_stops_for_retry,
+    )
+    _COMPAT_OK = True
+except Exception as _compat_e:
+    print(f"[MT5] mt5_broker_compat unavailable: {_compat_e}")
+    _COMPAT_OK = False
+
 # ── Symbol auto-detection ─────────────────────────────────────────────────────
 # Brokers suffix the gold symbol differently. Exness uses "XAUUSDm"; others
 # use "XAUUSD", "XAUUSD.", "XAUUSD#", or "GOLD".
@@ -411,68 +425,141 @@ def open_trade(
         }
 
     # ── Real MT5 execution ────────────────────────────────────────────────────
-    order_type   = _mt5.ORDER_TYPE_BUY if direction == "BUY" else _mt5.ORDER_TYPE_SELL
+    order_type    = _mt5.ORDER_TYPE_BUY if direction == "BUY" else _mt5.ORDER_TYPE_SELL
     order_comment = comment or f"{_ACTIVE_SYMBOL} bot"
-    request = {
-        "action":       _mt5.TRADE_ACTION_DEAL,
-        "symbol":       _ACTIVE_SYMBOL,
-        "volume":       volume,
-        "type":         order_type,
-        "price":        price,
-        "sl":           stop_loss,
-        "tp":           take_profit,
-        "deviation":    MT5_DEVIATION,
-        "magic":        MT5_MAGIC,
-        "comment":      order_comment,
-        "type_time":    _mt5.ORDER_TIME_GTC,
-        "type_filling": _mt5.ORDER_FILLING_IOC,
-    }
 
+    # ── Broker compatibility pre-flight ───────────────────────────────────────
+    # Normalise the institutional SL/TP to broker constraints:
+    #   • Use live tick (ask/bid) instead of stale yfinance price
+    #   • Round to symbol digits
+    #   • Expand stops outward if they violate trade_stops_level / freeze_level
+    #   • Normalise volume to volume_step
+    #   • Detect correct ORDER_FILLING mode (IOC / FOK / RETURN)
+    # Institutional levels are NEVER reduced — only expanded if needed.
+    broker_changes: list = []
+    send_price  = price
+    send_sl     = stop_loss
+    send_tp     = take_profit
+    send_volume = volume
+    fill_mode   = _mt5.ORDER_FILLING_IOC   # safe default
+    prep        = None                     # set below if compat succeeds
+
+    if _COMPAT_OK:
+        try:
+            prep        = _prepare_order(
+                signal        = direction,
+                price         = price,
+                sl            = stop_loss,
+                tp            = take_profit,
+                volume        = volume,
+                mt5_module    = _mt5,
+                active_symbol = _ACTIVE_SYMBOL,
+            )
+            send_price  = prep.fill_price
+            send_sl     = prep.sl
+            send_tp     = prep.tp
+            send_volume = prep.volume
+            fill_mode   = prep.fill_mode
+            broker_changes = prep.changes
+        except Exception as _prep_e:
+            print(f"[MT5] broker compat pre-flight error (non-blocking): {_prep_e}")
+
+    def _build_request(fp: float, sl: float, tp: float,
+                       vol: float, fm: int) -> dict:
+        return {
+            "action":       _mt5.TRADE_ACTION_DEAL,
+            "symbol":       _ACTIVE_SYMBOL,
+            "volume":       vol,
+            "type":         order_type,
+            "price":        fp,
+            "sl":           sl,
+            "tp":           tp,
+            "deviation":    MT5_DEVIATION,
+            "magic":        MT5_MAGIC,
+            "comment":      order_comment,
+            "type_time":    _mt5.ORDER_TIME_GTC,
+            "type_filling": fm,
+        }
+
+    request    = _build_request(send_price, send_sl, send_tp, send_volume, fill_mode)
     result, latency_ms = _timed(lambda: _mt5.order_send(request))
 
+    # ── Retry: invalid stops (retcode 10016) ──────────────────────────────────
+    # The broker rejected the stops even after our pre-flight check.  This can
+    # happen when the market moved between prepare_order and order_send.
+    # Push the stops out by an extra 20 pts and retry once.
+    if (
+        _COMPAT_OK
+        and result is not None
+        and is_invalid_stops_error(result.retcode)
+    ):
+        try:
+            c = prep.constraints if prep is not None else None
+            retry_sl, retry_tp = widen_stops_for_retry(
+                signal     = direction,
+                fill_price = send_price,
+                sl         = send_sl,
+                tp         = send_tp,
+                digits     = c.digits if c is not None else 2,
+                point      = c.point  if c is not None else 0.01,
+                extra_pts  = 20,
+            )
+            retry_req    = _build_request(send_price, retry_sl, retry_tp, send_volume, fill_mode)
+            result, retry_lat = _timed(lambda: _mt5.order_send(retry_req))
+            latency_ms  += retry_lat
+            send_sl      = retry_sl
+            send_tp      = retry_tp
+            broker_changes.append(
+                f"Retried after 10016 with widened stops: SL={retry_sl} TP={retry_tp}"
+            )
+        except Exception as _retry_e:
+            print(f"[MT5] invalid-stops retry error: {_retry_e}")
+
     if result is None or result.retcode != _mt5.TRADE_RETCODE_DONE:
-        retcode       = result.retcode        if result else -1
-        broker_comment = result.comment       if result else "N/A"
-        msg           = retcode_message(retcode) if result else "order_send returned None"
+        retcode        = result.retcode  if result else -1
+        broker_comment = result.comment  if result else "N/A"
+        msg            = retcode_message(retcode) if result else "order_send returned None"
         print(
             f"[MT5] EXECUTION FAILED\n"
             f"  Symbol:  {_ACTIVE_SYMBOL}\n"
             f"  Signal:  {direction}\n"
-            f"  Volume:  {volume} lots\n"
-            f"  Price:   {price}\n"
-            f"  SL:      {stop_loss}\n"
-            f"  TP:      {take_profit}\n"
+            f"  Volume:  {send_volume} lots\n"
+            f"  Price:   {send_price}\n"
+            f"  SL:      {send_sl}\n"
+            f"  TP:      {send_tp}\n"
             f"  Retcode: {retcode} — {msg}\n"
             f"  Broker:  {broker_comment}\n"
             f"  Latency: {latency_ms:.0f} ms"
         )
         return {
-            "success":        False,
-            "ticket":         None,
-            "price":          price,
-            "volume":         volume,
-            "signal":         direction,
-            "stop_loss":      stop_loss,
-            "take_profit":    take_profit,
-            "latency_ms":     latency_ms,
-            "retcode":        retcode,
-            "broker_comment": broker_comment,
-            "message":        f"Order failed: {msg} (retcode {retcode})",
-            "mode":           "demo_live",
+            "success":         False,
+            "ticket":          None,
+            "price":           send_price,
+            "volume":          send_volume,
+            "signal":          direction,
+            "stop_loss":       send_sl,
+            "take_profit":     send_tp,
+            "latency_ms":      latency_ms,
+            "retcode":         retcode,
+            "broker_comment":  broker_comment,
+            "broker_changes":  broker_changes,
+            "message":         f"Order failed: {msg} (retcode {retcode})",
+            "mode":            "demo_live",
         }
 
     return {
-        "success":     True,
-        "ticket":      result.order,
-        "price":       round(result.price, 2),
-        "volume":      result.volume,
-        "signal":      direction,
-        "stop_loss":   stop_loss,
-        "take_profit": take_profit,
-        "latency_ms":  latency_ms,
-        "retcode":     result.retcode,
-        "message":     f"Order executed — ticket #{result.order}",
-        "mode":        "demo_live",
+        "success":        True,
+        "ticket":         result.order,
+        "price":          round(result.price, 2),
+        "volume":         result.volume,
+        "signal":         direction,
+        "stop_loss":      send_sl,
+        "take_profit":    send_tp,
+        "latency_ms":     latency_ms,
+        "retcode":        result.retcode,
+        "broker_changes": broker_changes,
+        "message":        f"Order executed — ticket #{result.order}",
+        "mode":           "demo_live",
     }
 
 
@@ -524,6 +611,20 @@ def close_trade(
         }
 
     close_px = tick.bid if close_type == _mt5.ORDER_TYPE_SELL else tick.ask
+
+    # Detect broker-supported filling mode (same logic as open_trade)
+    close_fill_mode = _mt5.ORDER_FILLING_IOC   # safe default
+    if _COMPAT_OK:
+        try:
+            info = _mt5.symbol_info(_ACTIVE_SYMBOL)
+            if info is not None:
+                from mt5_broker_compat import _get_fill_mode_constant
+                close_fill_mode = _get_fill_mode_constant(
+                    int(getattr(info, "filling_mode", 0)), _mt5
+                )
+        except Exception:
+            pass
+
     request = {
         "action":       _mt5.TRADE_ACTION_DEAL,
         "symbol":       _ACTIVE_SYMBOL,
@@ -535,7 +636,7 @@ def close_trade(
         "magic":        MT5_MAGIC,
         "comment":      f"{_ACTIVE_SYMBOL} bot close",
         "type_time":    _mt5.ORDER_TIME_GTC,
-        "type_filling": _mt5.ORDER_FILLING_IOC,
+        "type_filling": close_fill_mode,
     }
 
     result, latency_ms = _timed(lambda: _mt5.order_send(request))
